@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>펑! 탄산 흔들기</title>
+<style>
+:root{--bg:#f4f2ee;--fg:#1b1a17;--mut:#6d6a63;--card:#fff;--line:#dcd8cf;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121110;--fg:#f1eee8;--mut:#a29d92;--card:#1d1b19;--line:#34312d}}
+:root[data-theme="dark"]{--bg:#121110;--fg:#f1eee8;--mut:#a29d92;--card:#1d1b19;--line:#34312d}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none}
+#menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:calc(env(safe-area-inset-top,0px) + 20px) 20px calc(env(safe-area-inset-bottom,0px) + 20px);background:var(--bg)}
+.wrap{width:100%;max-width:440px}
+h1{font-size:28px;margin:0 0 6px;letter-spacing:-.02em}
+.lead{margin:0 0 22px;color:var(--mut);font-size:15px;line-height:1.5}
+.d{display:flex;align-items:center;gap:16px;width:100%;margin-bottom:10px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--fg);font:inherit;text-align:left}
+.d:active{transform:scale(.98)}
+.sw{width:44px;height:44px;border-radius:10px;flex:none}
+.d b{display:block;font-size:18px}.d span{font-size:13px;color:var(--mut)}
+#note{margin-top:14px;color:var(--mut);font-size:13px;min-height:18px}
+#c{position:fixed;inset:0;width:100%;height:100%;display:none}
+#back,#reseal{position:fixed;display:none;border:0;border-radius:999px;background:rgba(0,0,0,.45);color:#fff;font:inherit;font-size:15px;padding:10px 16px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#back{top:calc(env(safe-area-inset-top,0px) + 10px);left:14px}
+#reseal{bottom:calc(env(safe-area-inset-bottom,0px) + 64px);left:50%;transform:translateX(-50%)}
+#hint{position:fixed;display:none;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 22px);text-align:center;color:#fff;font-size:15px;text-shadow:0 1px 6px rgba(0,0,0,.6);pointer-events:none;padding:0 20px}
+</style>
+</head>
+<body>
+<div id="menu"><div class="wrap">
+<h1>펑! 탄산 흔들기</h1>
+<p class="lead">음료를 고르고 폰을 흔들어 압력을 채운 뒤, 화면을 터치해 열어보세요.</p>
+<div id="list"></div>
+<div id="note"></div>
+</div></div>
+<canvas id="c"></canvas>
+<button id="back">← 음료 선택</button>
+<button id="reseal">다시 닫기</button>
+<div id="hint"></div>
+<script>
+const D={
+beer:{n:'맥주',sub:'병뚜껑이 팅 하고 열려요',l1:'#f6c744',l2:'#c97a10',foam:'#fff4d6',fm:.16,bub:[1.5,4],op:'cap',fd:.5},
+cola:{n:'콜라',sub:'캔 따는 소리와 함께 치익',l1:'#4a2616',l2:'#1a0a05',foam:'#d9b48a',fm:.07,bub:[1.5,3.5],op:'can',fd:.8},
+soda:{n:'사이다',sub:'투명하고 굵은 기포',l1:'#e4f6ea',l2:'#8fcfae',foam:'#ffffff',fm:.05,bub:[2,5],op:'can',fd:1},
+wine:{n:'스파클링 와인',sub:'코르크가 뽕 하고 터져요',l1:'#f3e3a0',l2:'#c9a43a',foam:'#fffbea',fm:.06,bub:[1,2.5],op:'cork',fd:.9}
+};
+const $=id=>document.getElementById(id),cv=$('c'),ctx=cv.getContext('2d');
+const S={d:'beer',sealed:true,p:0,ag:0,foam:0,fill:.92,th:0,vth:0,tth:0,k:0,sh:0,qt:0,inp:0,motion:false,on:false,acc:0,t:0,hint:''};
+let W=0,H=0,dpr=1,bubs=[],spray=[],AC,master,noiseBuf,fizzBuf,fizzSrc;
+const rnd=(a,b)=>a+Math.random()*(b-a);
+// ---- menu
+Object.keys(D).forEach(k=>{const d=D[k],b=document.createElement('button');b.className='d';
+b.innerHTML='<div class="sw" style="background:linear-gradient('+d.l1+','+d.l2+')"></div><div><b>'+d.n+'</b><span>'+d.sub+'</span></div>';
+b.onclick=()=>start(k);$('list').appendChild(b)});
+// ---- audio (all synthesized)
+function initAudio(){
+AC=new(window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=.9;master.connect(AC.destination);
+const sr=AC.sampleRate;noiseBuf=AC.createBuffer(1,sr,sr);let d=noiseBuf.getChannelData(0);for(let i=0;i<sr;i++)d[i]=Math.random()*2-1;
+const len=sr*3.5;fizzBuf=AC.createBuffer(1,len,sr);d=fizzBuf.getChannelData(0);let amp=0;
+for(let i=0;i<len;i++){const e=Math.exp(-i/sr/1.3);if(Math.random()<.006*e+.0003)amp=.4+Math.random()*.6;d[i]=((Math.random()*2-1)*amp+(Math.random()*2-1)*.04)*e;amp*=.88}}
+function noise(vol,dur,hp,loop){const s=AC.createBufferSource();s.buffer=noiseBuf;s.loop=!!loop;const f=AC.createBiquadFilter();f.type='highpass';f.frequency.value=hp;
+const g=AC.createGain(),t=AC.currentTime;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.01);g.gain.exponentialRampToValueAtTime(.001,t+dur);
+s.connect(f);f.connect(g);g.connect(master);s.start(t);s.stop(t+dur+.05)}
+function tone(f0,f1,dur,vol,delay){const o=AC.createOscillator(),g=AC.createGain(),t=AC.currentTime+(delay||0);o.frequency.setValueAtTime(f0,t);o.frequency.exponentialRampToValueAtTime(f1,t+dur);
+g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g);g.connect(master);o.start(t);o.stop(t+dur+.05)}
+function fizz(power){if(!AC)return;if(fizzSrc){try{fizzSrc.stop()}catch(e){}}
+const s=AC.createBufferSource();s.buffer=fizzBuf;const f=AC.createBiquadFilter();f.type='highpass';f.frequency.value=1800;const g=AC.createGain();g.gain.value=.25+.65*power;
+s.connect(f);f.connect(g);g.connect(master);s.start();fizzSrc=s}
+function openSnd(op,p){if(!AC)return;if(fizzSrc){try{fizzSrc.stop()}catch(e){}}
+const hiss=()=>noise(.18+.3*p,.5+1.7*p,3500);
+if(op==='cork'){tone(750,130,.1,.5+.5*p);noise(.5+.3*p,.06,700);setTimeout(hiss,40)}
+else if(op==='cap'){noise(.5,.02,2500);tone(2600,2450,.3,.16);tone(4300,4200,.2,.09);setTimeout(hiss,70)}
+else{noise(.45,.02,2000);tone(1900,1200,.09,.2);noise(.35,.03,2500);setTimeout(()=>{tone(1500,900,.08,.15);hiss()},70)}}
+// ---- sensors
+function onMotion(e){
+const g=e.accelerationIncludingGravity;if(!g||g.x==null)return;S.motion=true;
+if(!S.k&&Math.abs(g.y)>4)S.k=g.y>0?1:-1;const k=S.k||1;
+if(Math.hypot(g.x,g.y)>2.5)S.tth=Math.atan2(k*g.x,k*g.y);
+const a=e.acceleration;const m=(a&&a.x!=null)?Math.hypot(a.x,a.y,a.z):Math.abs(Math.hypot(g.x,g.y,g.z)-9.81);
+S.inp=Math.max(0,Math.min(1,(m-4)/16))}
+addEventListener('pointermove',e=>{if(!S.motion&&S.on)S.inp=Math.min(1,Math.hypot(e.movementX||0,e.movementY||0)/40)});
+cv.addEventListener('pointerdown',()=>{if(S.on)openBottle()});
+// ---- flow
+async function start(k){S.d=k;if(!AC)initAudio();if(AC.state==='suspended')AC.resume();
+if(!S.listen){try{if(typeof DeviceMotionEvent!=='undefined'&&typeof DeviceMotionEvent.requestPermission==='function'){const r=await DeviceMotionEvent.requestPermission();if(r!=='granted'){$('note').textContent='모션 권한이 꺼져 있어요. 설정에서 허용한 뒤 다시 열어주세요.';return}}}catch(e){$('note').textContent='모션 센서를 켤 수 없어요. 링크를 복사해 Safari에서 직접 열어주세요. 앱이나 미리보기 화면 안에서는 권한 창이 막힐 수 있어요.';return}
+addEventListener('devicemotion',onMotion);S.listen=true}
+S.sealed=true;S.p=0;S.fill=.92;S.foam=0;S.ag=0;bubs=[];spray=[];S.t=0;
+$('menu').style.display='none';cv.style.display='block';$('back').style.display='block';$('hint').style.display='block';S.on=true;resize();last=performance.now();requestAnimationFrame(loop)}
+$('back').onclick=()=>{S.on=false;if(fizzSrc){try{fizzSrc.stop()}catch(e){}}cv.style.display='none';$('back').style.display='none';$('reseal').style.display='none';$('hint').style.display='none';$('menu').style.display='flex'};
+$('reseal').onclick=()=>{S.sealed=true;S.p=0;S.fill=.92;$('reseal').style.display='none';if(AC){noise(.3,.02,2500);tone(900,500,.06,.15)}};
+function geo(){const dx=-Math.sin(S.th),dy=Math.cos(S.th),ext=Math.abs(dx)*W+Math.abs(dy)*H;return{dx,dy,ext,t0:(.5-S.fill)*ext}}
+function openBottle(){if(!S.sealed)return;const dr=D[S.d],p=S.p,g=geo();S.sealed=false;openSnd(dr.op,p);
+const n=Math.round(8+p*160),c=Math.cos(S.th),s=Math.sin(S.th);
+for(let i=0;i<n;i++){const lx=rnd(-W/2,W/2),ly=g.t0,wx=W/2+lx*c-ly*s,wy=H/2+lx*s+ly*c,v=120+Math.random()*750*(.2+p),sd=(Math.random()-.5)*320*p;
+spray.push({x:wx,y:wy,vx:-g.dx*v-g.dy*sd,vy:-g.dy*v+g.dx*sd,r:rnd(1.5,5),l:1})}
+S.foam=Math.min(1,.35+p);S.ag=Math.max(S.ag,p);S.fill=Math.max(.72,S.fill-p*.07);S.p=0;$('reseal').style.display='block'}
+// ---- loop
+let last=0;
+function resize(){dpr=Math.min(2,devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*dpr;cv.height=H*dpr}
+addEventListener('resize',resize);
+function loop(now){if(!S.on)return;const dt=Math.min(.05,(now-last)/1000);last=now;S.t+=dt;step(dt);draw();requestAnimationFrame(loop)}
+function step(dt){
+const dr=D[S.d];if(!S.motion)S.inp*=.9;const inn=S.inp;
+if(S.sealed)S.p=Math.min(1,S.p+inn*dt*.6);
+S.ag=Math.max(S.ag*Math.exp(-dt/.9),inn);
+const tg=Math.min(1,S.ag*1.1)*(S.sealed?1:.8);if(tg>S.foam)S.foam+=(tg-S.foam)*Math.min(1,dt*2.5);else S.foam*=Math.exp(-dt*dr.fd*.3);
+if(inn>.12){S.sh+=dt;S.qt=0}else{S.qt+=dt;if(S.sh>.4&&S.qt>.3){fizz(S.sealed?.3+S.p*.7:.3);S.sh=0}if(S.qt>2)S.sh=0}
+let df=S.tth-S.th;df=Math.atan2(Math.sin(df),Math.cos(df));S.vth+=(df*60-S.vth*6)*dt;S.th+=S.vth*dt;
+const g=geo();S.acc+=(8+S.ag*260+S.p*40)*(W*H/312000)*dt;
+while(S.acc>=1){S.acc--;if(bubs.length>450)break;for(let j=0;j<6;j++){const x=rnd(0,W),y=rnd(0,H);if((x-W/2)*g.dx+(y-H/2)*g.dy>g.t0+10){bubs.push({x,y,r:rnd(dr.bub[0],dr.bub[1])*rnd(.7,1.3),ph:rnd(0,6.28),s:rnd(30,90)});break}}}
+for(let i=bubs.length-1;i>=0;i--){const b=bubs[i],v=b.s*(1+S.ag*1.5);b.x+=-g.dx*v*dt+(-g.dy)*Math.sin(b.ph+S.t*4)*12*dt;b.y+=-g.dy*v*dt+g.dx*Math.sin(b.ph+S.t*4)*12*dt;
+if((b.x-W/2)*g.dx+(b.y-H/2)*g.dy<g.t0+2)bubs.splice(i,1)}
+for(let i=spray.length-1;i>=0;i--){const s=spray[i];s.vx+=g.dx*900*dt;s.vy+=g.dy*900*dt;s.x+=s.vx*dt;s.y+=s.vy*dt;s.l-=dt*.7;if(s.l<=0)spray.splice(i,1)}
+const h=S.sealed?(S.p<.08?'폰을 흔들어 압력을 채우세요':S.p<.6?'더 흔들어 보세요. 화면을 터치하면 열려요':'압력 가득! 화면을 터치해서 여세요'):'열렸어요. 다시 쓰려면 닫아주세요';
+const hh=(!S.motion&&S.t>2&&S.sealed)?'센서 신호가 없어요. Safari에서 직접 열고 모션 권한을 허용해 주세요. (임시로 화면을 빠르게 문질러도 돼요)':h;
+if(hh!==S.hint){S.hint=hh;$('hint').textContent=hh}}
+function draw(){const dr=D[S.d],g=geo();ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#0d0c0b';ctx.fillRect(0,0,W,H);
+ctx.save();ctx.translate(W/2,H/2);ctx.rotate(S.th);const R=Math.hypot(W,H),amp=2+S.ag*7+Math.abs(S.vth)*10,t=S.t;
+const wave=x=>g.t0+Math.sin(x*.018+t*3)*amp+Math.sin(x*.007-t*2)*amp*.6;
+const gr=ctx.createLinearGradient(0,g.t0,0,g.t0+g.ext);gr.addColorStop(0,dr.l1);gr.addColorStop(1,dr.l2);
+ctx.fillStyle=gr;ctx.beginPath();ctx.moveTo(-R,R);for(let x=-R;x<=R;x+=20)ctx.lineTo(x,wave(x));ctx.lineTo(R,R);ctx.closePath();ctx.fill();
+const ft=S.foam*dr.fm*H;if(ft>1){ctx.fillStyle=dr.foam;ctx.globalAlpha=.95;ctx.beginPath();ctx.moveTo(-R,wave(-R));for(let x=-R;x<=R;x+=20)ctx.lineTo(x,wave(x));
+for(let x=R;x>=-R;x-=20)ctx.lineTo(x,wave(x)-ft+Math.sin(x*.05+t*1.5)*ft*.12);ctx.closePath();ctx.fill();ctx.globalAlpha=1}
+ctx.restore();
+ctx.lineWidth=1;ctx.strokeStyle='rgba(255,255,255,.55)';ctx.fillStyle='rgba(255,255,255,.14)';
+for(const b of bubs){ctx.beginPath();ctx.arc(b.x,b.y,b.r,0,6.283);ctx.fill();ctx.stroke()}
+ctx.fillStyle=dr.foam;for(const s of spray){ctx.globalAlpha=Math.max(0,s.l);ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,6.283);ctx.fill()}ctx.globalAlpha=1;
+if(S.sealed){const x=W-18,y0=H*.3,y1=H*.7;ctx.lineCap='round';ctx.lineWidth=7;ctx.strokeStyle='rgba(255,255,255,.22)';ctx.beginPath();ctx.moveTo(x,y1);ctx.lineTo(x,y0);ctx.stroke();
+if(S.p>.005){ctx.strokeStyle='hsl('+(50-50*S.p)+',95%,58%)';ctx.beginPath();ctx.moveTo(x,y1);ctx.lineTo(x,y1-(y1-y0)*S.p);ctx.stroke()}}}
+</script>
+</body>
+</html>
